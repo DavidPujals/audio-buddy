@@ -15,7 +15,7 @@ namespace NovaSetlist.Services;
 /// Google → the official Sheets API v4 (works on private sheets); not signed
 /// in → the public gviz CSV endpoint (sheet must be "Anyone with the link").
 /// </summary>
-public sealed class SheetService
+public sealed class SheetService : ISongDatabase
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
@@ -23,10 +23,19 @@ public sealed class SheetService
 
     public SheetService(GoogleAuthService auth) => _auth = auth;
 
-    public sealed record SheetData(List<Song> Songs, List<string> Leaders);
+    public string Name => "the sheet";
+    public bool IsConfigured => _configured;
+    public bool CanWrite => _auth.IsSignedIn;
+    public string WriteHint => "Song details kept locally — sign in with Google (Settings) to sync them to the sheet";
+    private bool _configured;
 
-    public async Task<SheetData> FetchAsync(AppConfig config)
+    /// <summary>Tells it which sheet (so IsConfigured can answer before the first fetch).</summary>
+    public void Configure(AppConfig config) =>
+        _configured = !string.IsNullOrWhiteSpace(config.SpreadsheetId) && config.SpreadsheetId != "PUT_ID_HERE";
+
+    public async Task<SongList> FetchAsync(AppConfig config)
     {
+        Configure(config);
         if (string.IsNullOrWhiteSpace(config.SpreadsheetId) || config.SpreadsheetId == "PUT_ID_HERE")
             throw new InvalidOperationException("No Spreadsheet ID set — open Settings and paste your sheet's ID or URL.");
 
@@ -57,7 +66,7 @@ public sealed class SheetService
             .Where(n => n.Length > 0)
             .ToList();
 
-        return new SheetData(songs, leaders);
+        return new SongList(songs, leaders);
     }
 
     /// <summary>Fetches one tab as rows of trimmed cells, header row already skipped.</summary>

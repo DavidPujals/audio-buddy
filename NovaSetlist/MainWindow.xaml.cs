@@ -380,7 +380,7 @@ public partial class MainWindow : Window
         _vm.Spl.RedFrom = dialog.SplRedLevel;
         _vm.Spl.SelectedDevice = dialog.SplDevice;
         _vm.Spl.IsEnabled = dialog.SplEnabled;
-        await _vm.ApplySheetSettingsAsync(dialog.SpreadsheetId, dialog.SongsTabName, dialog.LeadersTabName);
+        await _vm.ApplyDatabaseSettingsAsync(dialog.NovaOneKey, dialog.SpreadsheetId, dialog.SongsTabName, dialog.LeadersTabName);
     }
 
     protected override void OnClosed(EventArgs e)

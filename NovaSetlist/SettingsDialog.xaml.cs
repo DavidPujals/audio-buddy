@@ -10,6 +10,7 @@ public partial class SettingsDialog : Window
     private readonly MainViewModel _vm;
     private readonly double _originalOffset;
 
+    public string NovaOneKey => NovaKeyBox.Password.Trim();
     public string SpreadsheetId => IdBox.Text;
     public string SongsTabName => SongsTabBox.Text;
     public string LeadersTabName => LeadersTabBox.Text;
@@ -27,7 +28,9 @@ public partial class SettingsDialog : Window
         Ui.Dwm.UseDarkTitleBar(this);
         _vm = vm;
 
+        NovaKeyBox.Password = Services.NovaOneKeyStore.Key;
         IdBox.Text = vm.Config.SpreadsheetId == "PUT_ID_HERE" ? "" : vm.Config.SpreadsheetId;
+        UpdateNovaOneUi();
         SongsTabBox.Text = vm.Config.SongsTab;
         LeadersTabBox.Text = vm.Config.LeadersTab;
 
@@ -56,7 +59,7 @@ public partial class SettingsDialog : Window
         // Reopen on the page that was open last time (this run) — settings are usually
         // revisited to tweak the same thing.
         NavList.SelectedIndex = Math.Clamp(s_lastPage, 0, NavList.Items.Count - 1);
-        Loaded += (_, _) => (NavList.SelectedIndex == 0 ? IdBox : null)?.Focus();
+        Loaded += (_, _) => { if (NavList.SelectedIndex == 0) NovaKeyBox.Focus(); };
     }
 
     /// <summary>Sidebar page to open on: 0 Database, 1 Audio inputs, 2 SPL meter.</summary>
@@ -71,6 +74,54 @@ public partial class SettingsDialog : Window
         PageDatabase.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
         PageAudio.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
         PageSpl.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The Nova One line: connected (and as which key), or not; the copy button needs a key typed.</summary>
+    private void UpdateNovaOneUi()
+    {
+        var typed = NovaKeyBox.Password.Trim();
+        var saved = Services.NovaOneKeyStore.Key;
+        NovaStatusText.Text = typed.Length == 0
+            ? "No key: the Google Sheet below is used."
+            : typed != saved ? "Press Save & sync to start using Nova One with this key."
+            : _vm.NovaOneKeyName.Length > 0 ? $"Synced with Nova One as the key \"{_vm.NovaOneKeyName}\"."
+            : "Key saved — Nova One hasn't answered yet (Refresh, or check the key).";
+        ImportButton.IsEnabled = typed.Length > 0 && _vm.MasterSongCount > 0;
+    }
+
+    private void NovaKey_Changed(object sender, RoutedEventArgs e) => UpdateNovaOneUi();
+
+    /// <summary>Copies the list Audio Buddy has now (the sheet's, usually) into Nova One with the key typed above, once
+    /// per PC on the way over. Songs Nova One has already keep what's set there.</summary>
+    private async void ImportToNovaOne_Click(object sender, RoutedEventArgs e)
+    {
+        var key = NovaKeyBox.Password.Trim();
+        var songs = _vm.MasterSongCount;
+        var leaders = _vm.Leaders.Count;
+        var go = MessageBox.Show(this,
+            $"Copy {songs} song{(songs == 1 ? "" : "s")} and {leaders} leader name{(leaders == 1 ? "" : "s")} to Nova One?\n\n" +
+            "Songs Nova One doesn't have are added with their key, length, tempo and key-change details. Songs it already has get only the details they were missing. Nothing is removed from either side.",
+            "Copy to Nova One", MessageBoxButton.OKCancel, MessageBoxImage.Question);
+        if (go != MessageBoxResult.OK)
+            return;
+        ImportButton.IsEnabled = false;
+        NovaStatusText.Text = "Copying to Nova One…";
+        try
+        {
+            var r = await _vm.ImportToNovaOneAsync(key);
+            MessageBox.Show(this,
+                $"Done. Added {r.Added}, filled in details on {r.Updated}, {r.Unchanged} already there; {r.LeadersAdded} leader name{(r.LeadersAdded == 1 ? "" : "s")} added.\n\n" +
+                $"Nova One now has {r.Songs} song{(r.Songs == 1 ? "" : "s")}. Press Save & sync to start using it.",
+                "Copy to Nova One", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or TaskCanceledException)
+        {
+            MessageBox.Show(this, ex.Message, "Copy to Nova One", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+        finally
+        {
+            if (IsLoaded) UpdateNovaOneUi();
+        }
     }
 
     private void UpdateGoogleUi()

@@ -7,6 +7,11 @@ public sealed class AppConfig
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    public const string DefaultNovaOneUrl = "https://one.novachurch.com";
+
+    /// <summary>Nova One's address (since 1.14, the song list lives there; its key is kept separately, DPAPI-encrypted).</summary>
+    public string NovaOneUrl { get; set; } = DefaultNovaOneUrl;
+
     public string SpreadsheetId { get; set; } = "";
     public string SongsTab { get; set; } = "Songs";
     public string LeadersTab { get; set; } = "Leaders";
@@ -54,6 +59,7 @@ public sealed class AppConfig
                 if (cfg is not null)
                 {
                     cfg.SpreadsheetId = cfg.SpreadsheetId?.Trim() ?? "";
+                    if (string.IsNullOrWhiteSpace(cfg.NovaOneUrl)) cfg.NovaOneUrl = DefaultNovaOneUrl;
                     cfg.GoogleClientId = cfg.GoogleClientId?.Trim() ?? "";
                     cfg.GoogleClientSecret = cfg.GoogleClientSecret?.Trim() ?? "";
                     if (string.IsNullOrWhiteSpace(cfg.SongsTab)) cfg.SongsTab = "Songs";

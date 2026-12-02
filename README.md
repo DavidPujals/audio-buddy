@@ -1,8 +1,18 @@
 # Audio Buddy
 
-A small Windows desktop app for building a service (setlist) order. Add songs, pick the key each one is being sung in, and assign who's leading it. The master song list, default keys, and leader names come from an online Google Sheet.
+A small Windows desktop app for building a service (setlist) order. Add songs, pick the key each one is being sung in, and assign who's leading it. The master song list, default keys, and leader names come from **Nova One's song library** (one.novachurch.com, Services → Songs) since 1.14; before that, from an online Google Sheet, which still works while no Nova One key is set.
 
-## Setting up the Google Sheet
+## Connecting to Nova One
+
+1. A portal admin opens Nova One → **Settings** → **Audio Buddy**, names a key for this PC (**City FOH**, say) and presses **Make Key**. The key is shown once: copy it.
+2. In Audio Buddy, open **Settings** → **Database**, paste the key under **Nova One** and press **Save & sync**. The status line says *Synced with Nova One (City FOH) …*.
+3. Moving over from the sheet? Before pressing Save & sync, press **Copy the current song list to Nova One** once, on a PC that has the sheet's songs: every song Nova One doesn't have is added with its key, length, tempo and key-change details, songs it already has get only the details they lacked, and the sheet's leaders join Nova One's list. Nothing is removed from either side.
+
+What Audio Buddy reads is every song in the library that isn't hidden, with its **Default Key**, **Length**, **Tempo (bpm)**, **Chromatic** and **Key Change To** / **At** (the Audio Buddy section of **Edit Song** in Nova One), and the worship leaders kept in Settings → Audio Buddy. A song added here, or marked chromatic or given a key change here, goes into the library within a couple of seconds, as Audio Buddy's in Nova One's Services history. Each PC's key opens only the song list and the leaders; a portal admin revokes it in Nova One when a PC is replaced.
+
+The key is kept DPAPI-encrypted per Windows user in `%APPDATA%\NovaSetlist\novaone-key.bin`, never in `appsettings.json`. Nova One's address is `NovaOneUrl` in `appsettings.json` (`https://one.novachurch.com` unless set).
+
+## Setting up the Google Sheet (the older way, while no key is set)
 
 1. Create a Google Sheet with **two tabs**:
 
@@ -37,6 +47,7 @@ A small Windows desktop app for building a service (setlist) order. Add songs, p
 
    ```json
    {
+     "NovaOneUrl": "https://one.novachurch.com",
      "SpreadsheetId": "PUT_ID_HERE",
      "SongsTab": "Songs",
      "LeadersTab": "Leaders",
@@ -46,7 +57,7 @@ A small Windows desktop app for building a service (setlist) order. Add songs, p
 
 ## Running
 
-Double-click `Audio Buddy.exe` (with `appsettings.json` next to it). On launch it pulls both tabs; **Refresh** re-pulls on demand. Every sync also updates the Length and BPM of songs already in the service from the sheet — no need to re-add a song after fixing its timestamp. If there's no internet, it keeps working from the last successful pull and shows *"Using cached list — last synced …"* in the status line.
+Double-click `Audio Buddy.exe` (with `appsettings.json` next to it). On launch it pulls the list (Nova One's, or the sheet's two tabs); **Refresh** re-pulls on demand. Every sync also updates the Length and BPM of songs already in the service from the database — no need to re-add a song after fixing its timestamp. If there's no internet, it keeps working from the last successful pull and shows *"Using cached list — last synced …"* in the status line.
 
 ### Using the app
 
@@ -61,7 +72,7 @@ Double-click `Audio Buddy.exe` (with `appsettings.json` next to it). On launch i
 - The window reopens at the size and position you left it (per machine, stored in `%APPDATA%\NovaSetlist\window.json`).
 - **Notes** — the editor has a NOTE box for anything worth remembering about this song in this setlist ("Sarah on harmonies"); it shows under the song name and goes into *Copy as text*. Notes belong to the setlist, not the sheet.
 - **Setlist ▾ menu** — *New setlist…* (names it, and **backs the current one up first** to `%APPDATA%\NovaSetlist\backups`, newest 50 kept), *Rename…*, *Open…* / *Save as…* (`.setlist.json` files — prep a setlist at home, open it on the Sunday PC), and *Copy as text* (`Setlist name` then `1. Song Name — Key G — Leader: Sarah — Note: …`). The name shows above the songs.
-- **Settings** — three pages down the left: **Database** (the Google Sheet and sign-in), **Audio inputs** (timecode and key-detection inputs) and **SPL meter**. It reopens on the page you were on last.
+- **Settings** — three pages down the left: **Database** (the Nova One key, the copy-over button, and the older Google Sheet and its sign-in), **Audio inputs** (timecode and key-detection inputs) and **SPL meter**. It reopens on the page you were on last.
 - **Settings → About** — software details, version number, and a **Check for updates** button.
 
 ### Timecode viewer

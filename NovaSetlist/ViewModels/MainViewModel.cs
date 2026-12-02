@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Net.Http;
 using System.Text;
 using System.Windows;
 using System.Windows.Threading;
@@ -15,6 +16,8 @@ public partial class MainViewModel : ObservableObject
 {
     private readonly AppConfig _config = AppConfig.Load();
     private readonly SheetService _sheets;
+    private readonly NovaOneService _novaOne;
+    private ISongDatabase _db; // where the master list lives: Nova One (a key is set) or the sheet
     private readonly StorageService _storage = new();
 
     private List<Song> _allSongs = new();
@@ -74,6 +77,9 @@ public partial class MainViewModel : ObservableObject
         Items.CollectionChanged += OnItemsChanged;
         GoogleAuth = new GoogleAuthService(_config);
         _sheets = new SheetService(GoogleAuth);
+        _sheets.Configure(_config);
+        _novaOne = new NovaOneService(_config);
+        _db = ChooseDatabase();
         Timecode = new TimecodeViewModel(_config);
         KeyDetect = new KeyDetectViewModel(_config);
         Spl = new SplViewModel(_config);
@@ -87,25 +93,53 @@ public partial class MainViewModel : ObservableObject
         _sheetWriteTimer.Tick += OnSheetWriteTick;
     }
 
-    /// <summary>Applies sheet settings from the Settings dialog: saves appsettings.json and re-syncs.</summary>
-    public async Task ApplySheetSettingsAsync(string spreadsheetId, string songsTab, string leadersTab)
+    /// <summary>Nova One when a key is set (1.14), otherwise the Google Sheet.</summary>
+    private ISongDatabase ChooseDatabase() => NovaOneKeyStore.Key.Length > 0 ? _novaOne : _sheets;
+
+    /// <summary>True while the master list comes from Nova One.</summary>
+    public bool UsesNovaOne => ReferenceEquals(_db, _novaOne);
+
+    /// <summary>The name Nova One gave this PC's key, once it has answered; "" otherwise.</summary>
+    public string NovaOneKeyName => _novaOne.KeyName;
+
+    /// <summary>How many songs the master list holds right now (for the copy-to-Nova-One prompt).</summary>
+    public int MasterSongCount => _allSongs.Count;
+
+    /// <summary>Applies database settings from the Settings dialog: the Nova One key, the sheet; saves appsettings.json
+    /// and re-syncs from whichever is in use.</summary>
+    public async Task ApplyDatabaseSettingsAsync(string novaOneKey, string spreadsheetId, string songsTab, string leadersTab)
     {
         _config.SpreadsheetId = SheetUrl.ExtractSpreadsheetId(spreadsheetId);
         _config.SongsTab = string.IsNullOrWhiteSpace(songsTab) ? "Songs" : songsTab.Trim();
         _config.LeadersTab = string.IsNullOrWhiteSpace(leadersTab) ? "Leaders" : leadersTab.Trim();
 
+        var keyChanged = !string.Equals(novaOneKey.Trim(), NovaOneKeyStore.Key, StringComparison.Ordinal);
+        if (keyChanged && !NovaOneKeyStore.Save(novaOneKey))
+        {
+            StatusText = "Couldn't save the Nova One key — it works until Audio Buddy is closed";
+            StatusState = "error";
+        }
         if (!_config.Save())
         {
             StatusText = "Couldn't write appsettings.json — settings not saved";
             StatusState = "error";
             return;
         }
+        _sheets.Configure(_config);
+        _db = ChooseDatabase();
         // If a refresh is already in flight it's using the old settings — let it
-        // finish, then fetch again so the new spreadsheet actually loads.
+        // finish, then fetch again so the new database actually loads.
         while (IsRefreshing)
             await Task.Delay(100);
         await RefreshAsync();
+        if (keyChanged)
+            RetrySheetWrites(); // edits parked while there was nowhere to send them
     }
+
+    /// <summary>Copies the current master list (the sheet's, on the way over) and the leaders into Nova One with the
+    /// key given (typed into Settings, saved or not). Nothing is removed from either side.</summary>
+    public Task<NovaOneService.ImportResult> ImportToNovaOneAsync(string key) =>
+        new NovaOneService(_config, () => key.Trim()).ImportAsync(_allSongs, Leaders.ToList());
 
     // ---------- startup ----------
 
@@ -273,14 +307,14 @@ public partial class MainViewModel : ObservableObject
         try
         {
             var fetchStarted = Environment.TickCount64;
-            var (songs, leaders) = await _sheets.FetchAsync(_config);
+            var (songs, leaders) = await _db.FetchAsync(_config);
             ApplyMasterData(songs, leaders, fetchStarted);
             _lastSynced = DateTime.Now;
             _storage.SaveCache(new CacheData { Songs = songs, Leaders = leaders, LastSynced = _lastSynced.Value });
-            StatusText = $"Synced {_lastSynced:g} — {songs.Count} songs, {leaders.Count} leaders";
+            StatusText = $"Synced with {SourceLabel} {_lastSynced:g} — {songs.Count} songs, {leaders.Count} leaders";
             StatusState = "ok";
             // Edits parked while signed out / offline can go up now.
-            if (_pendingSheetWrites.Count > 0 && GoogleAuth.IsSignedIn)
+            if (_pendingSheetWrites.Count > 0 && _db.CanWrite)
                 RearmSheetWrite(SheetWriteDebounce);
         }
         catch (Exception ex)
@@ -291,7 +325,7 @@ public partial class MainViewModel : ObservableObject
                 ? ex is InvalidOperationException
                     ? $"Using cached list — {ex.Message}"
                     : $"Using cached list — last synced {t:g}"
-                : $"Couldn't load the sheet ({Brief(ex)})";
+                : $"Couldn't load {_db.Name} ({Brief(ex)})";
             StatusState = _lastSynced is null ? "error" : "cached";
         }
         finally
@@ -305,8 +339,16 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    private static string Brief(Exception ex) =>
-        ex is InvalidOperationException ? ex.Message : "no internet, or bad Spreadsheet ID";
+    private string Brief(Exception ex) =>
+        ex is InvalidOperationException ? ex.Message
+        : UsesNovaOne ? (ex is HttpRequestException h && h.Message.StartsWith("Nova One", StringComparison.Ordinal) ? h.Message : "no internet, or Nova One can't be reached")
+        : "no internet, or bad Spreadsheet ID";
+
+    /// <summary>"Nova One (City FOH)" or "the sheet", for the status line.</summary>
+    private string SourceLabel =>
+        UsesNovaOne ? (_novaOne.KeyName.Length > 0 ? $"Nova One ({_novaOne.KeyName})" : "Nova One") : "the sheet";
+
+    private static string Cap(string s) => s.Length > 0 ? char.ToUpperInvariant(s[0]) + s[1..] : s;
 
     /// <param name="fetchStarted">Tick when this data was requested — sheet values older than
     /// our last write-back are not allowed to overwrite the rows.</param>
@@ -331,7 +373,7 @@ public partial class MainViewModel : ObservableObject
         // sheet, so when signed in the sheet is authoritative (a cleared cell
         // clears the row). Signed out there's no write path, so local edits
         // are kept unless the sheet actually has a value.
-        var sheetIsAuthority = GoogleAuth.IsSignedIn;
+        var sheetIsAuthority = _db.CanWrite;
         foreach (var item in Items)
         {
             var song = songs.FirstOrDefault(s =>
@@ -636,17 +678,17 @@ public partial class MainViewModel : ObservableObject
         if (_sheetWriteBusy)
             return; // the running pass re-arms itself when it finishes
 
-        if (!GoogleAuth.IsSignedIn)
+        if (!_db.IsConfigured)
+            return;
+        if (!_db.CanWrite)
         {
             if (!_signedOutNagShown)
             {
                 _signedOutNagShown = true;
-                StatusText = "Song details kept locally — sign in with Google (Settings) to sync them to the sheet";
+                StatusText = _db.WriteHint;
             }
             return; // stays queued and dirty; RetrySheetWrites/RefreshAsync pick it up later
         }
-        if (string.IsNullOrWhiteSpace(_config.SpreadsheetId) || _config.SpreadsheetId == "PUT_ID_HERE")
-            return;
 
         _sheetWriteBusy = true;
         var transientFailure = false;
@@ -662,14 +704,14 @@ public partial class MainViewModel : ObservableObject
                 {
                     if (addOnly)
                     {
-                        var existing = await _sheets.EnsureSongAsync(_config, snap.Name, snap.Key);
+                        var existing = await _db.EnsureSongAsync(_config, snap.Name, snap.Key);
                         if (existing is { } cells)
                             AdoptSheetExtras(item, cells.Chromatic, cells.KeyChangeKey, cells.KeyChangeAt);
                         snap = SheetSnapshot(item);
                     }
                     else
                     {
-                        await _sheets.UpdateSongExtrasAsync(_config, snap.Name, snap.Key, snap.Chromatic, snap.ChangeKey, snap.ChangeAt);
+                        await _db.UpdateSongExtrasAsync(_config, snap.Name, snap.Key, snap.Chromatic, snap.ChangeKey, snap.ChangeAt);
                     }
                     _lastSheetWriteTick = Environment.TickCount64;
                     _sheetWriteFailures = 0;
@@ -694,19 +736,19 @@ public partial class MainViewModel : ObservableObject
                         item.SheetDirty = false;
                         item.SheetAddOnly = false;
                     }
-                    StatusText = addOnly ? $"Added '{snap.Name}' to the sheet" : $"Sheet updated — '{snap.Name}'";
+                    StatusText = addOnly ? $"Added '{snap.Name}' to {_db.Name}" : $"{Cap(_db.Name)} updated — '{snap.Name}'";
                 }
                 catch (InvalidOperationException ex)
                 {
                     // Google said no (no edit rights, columns in use, tab missing): retrying won't
                     // change that. Park it — still dirty, so a sign-in or the next launch retries.
                     _pendingSheetWrites.Remove(item);
-                    StatusText = $"'{snap.Name}' not synced to the sheet — {ex.Message}";
+                    StatusText = $"'{snap.Name}' not synced to {_db.Name} — {ex.Message}";
                 }
                 catch (Exception ex)
                 {
                     _sheetWriteFailures++;
-                    StatusText = $"'{snap.Name}' not synced to the sheet yet — will retry ({Brief(ex)})";
+                    StatusText = $"'{snap.Name}' not synced to {_db.Name} yet — will retry ({Brief(ex)})";
                     transientFailure = true;
                     break; // back off instead of hammering a dead connection with the rest
                 }

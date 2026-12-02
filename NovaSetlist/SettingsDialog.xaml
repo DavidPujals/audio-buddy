@@ -35,12 +35,27 @@
             </ListBox>
         </Border>
 
-        <Grid Grid.Row="0" Grid.Column="1" MinHeight="430">
+        <Grid Grid.Row="0" Grid.Column="1" MinHeight="470">
 
             <!-- ============================ Database ============================ -->
             <StackPanel x:Name="PageDatabase">
-                <TextBlock Text="GOOGLE SHEET" Style="{StaticResource SectionHeader}" Margin="1,4,0,6" />
-                <TextBlock Text="The master song list, default keys and leader names live in a Google Sheet. Paste the spreadsheet ID or the full sheet URL. Share the sheet as &quot;Anyone with the link: Viewer&quot;, or sign in with Google below if it's private."
+                <TextBlock Text="NOVA ONE" Style="{StaticResource SectionHeader}" Margin="1,4,0,6" />
+                <TextBlock Text="Audio Buddy reads its songs, their keys and the leader names from Nova One's song library (Services → Songs). Paste the key a portal admin made for this PC in Nova One's Settings → Audio Buddy. Leave it blank to keep using the Google Sheet below."
+                           Foreground="{StaticResource DimBrush}" FontSize="12" TextWrapping="Wrap" Margin="1,0,0,8" />
+                <PasswordBox x:Name="NovaKeyBox" MinHeight="30" PasswordChanged="NovaKey_Changed" />
+                <Grid Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="NovaStatusText" Grid.Column="0" VerticalAlignment="Center"
+                               Foreground="{StaticResource FaintBrush}" FontSize="11" TextWrapping="Wrap" Margin="1,0,10,0" />
+                    <Button x:Name="ImportButton" Grid.Column="1" MinWidth="140" Padding="10,5" VerticalAlignment="Center"
+                            Content="Copy the current song list to Nova One" Click="ImportToNovaOne_Click" />
+                </Grid>
+
+                <TextBlock Text="GOOGLE SHEET (THE OLDER WAY)" Style="{StaticResource SectionHeader}" Margin="1,18,0,6" />
+                <TextBlock Text="Used only while no Nova One key is set. Paste the spreadsheet ID or the full sheet URL. Share the sheet as &quot;Anyone with the link: Viewer&quot;, or sign in with Google below if it's private."
                            Foreground="{StaticResource DimBrush}" FontSize="12" TextWrapping="Wrap" Margin="1,0,0,8" />
                 <TextBox x:Name="IdBox" MinHeight="30" />
 
